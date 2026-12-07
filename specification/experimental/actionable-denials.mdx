@@ -125,20 +125,31 @@ To preserve backward compatibility with clients that do not implement this exten
 
 This use case covers denials where the client's credential is valid and does not need to change. Remediation establishes server-side state, such as an approval or a selection of resources, through an interaction that takes place outside the request.
 
-This extension defines two such interactions. In the first, the interaction is with the user at the client, who opens a URL and completes it. In the second, the interaction is with someone else, such as a reviewer, a policy engine or a ticketing system, and the decision can outlive the response. The shape of the response shows how the server handles the denial: an `InputRequiredResult` is a remedy at a URL that the client completes by retrying, and a task with a `remediationHints` entry of type `task` holds the call while either interaction runs.
+This extension defines two such interactions. In the first, the user opens a URL at the client and completes the remedy there. In the second, someone else decides, such as a reviewer, a policy engine or a ticketing system, and the decision can outlive the response. A task tells the client when the remedy is complete, and a retry does not, so what the request declared decides how the server carries each remedy.
 
-A request carries the client's capabilities, so the server knows which interactions it can offer:
+**A remedy at a URL.** If the request declared only `elicitation.url`, the server answers with a multi round-trip request, which the client retries after the user acts. If the request also declared Tasks, the server can instead hold the call in a task until the remedy is complete.
 
-| Remedy                                         | Capability the request must declare                   | Methods                                                           |
-| :--------------------------------------------- | :---------------------------------------------------- | :---------------------------------------------------------------- |
-| Completed by the user at a URL, then a retry   | `elicitation.url`                                     | `tools/call`, `resources/read`, `prompts/get`                     |
-| Completed by the user at a URL, in a held call | `elicitation.url` and `io.modelcontextprotocol/tasks` | `tools/call` only, because the other methods do not support tasks |
-| Decided out of band                            | `io.modelcontextprotocol/tasks`                       | `tools/call` only, because the other methods do not support tasks |
+| What the `tools/call` declared | How the server carries the remedy                                                                      |
+| :----------------------------- | :----------------------------------------------------------------------------------------------------- |
+| `elicitation.url` and Tasks    | [Held call](#remediation-at-a-url-in-a-task) or [retry](#remediation-at-a-url), at the server's choice |
+| `elicitation.url` only         | [Retry](#remediation-at-a-url)                                                                         |
+| No `elicitation.url`           | `undisclosed`                                                                                          |
 
-When the denied request did not declare the capability that the remedy needs, the server has no interaction to offer it:
+**A decision by someone else.** The decision can outlive any response, so it needs a task.
 
-- The server sets `remediation` to `undisclosed` and describes the remedy in the result's `content` or the error's `message`. The server MUST NOT use `unavailable`, because the remedy exists.
-- On `tools/call`, when the missing capability is `io.modelcontextprotocol/tasks`, a server that uses out-of-band approval for that call instead returns the `-32021` (Missing Required Client Capability) error, as Out-of-Band Approval requires, in the form the Tasks extension specifies, naming `io.modelcontextprotocol/tasks` under `data.requiredCapabilities.extensions`. That error reports a missing capability rather than an authorization denial, so it does not use `-31403` and carries no envelope.
+| What the `tools/call` declared | How the server carries the remedy   |
+| :----------------------------- | :---------------------------------- |
+| Tasks                          | [Held call](#out-of-band-approval)¹ |
+| No Tasks                       | `-32021`²                           |
+
+¹ The denial is `undisclosed` if the approval needs input that the client cannot provide (see Input capabilities in [Out-of-Band Approval](./out-of-band-approval.mdx#task-input)).
+
+² Only when the server resolves the call through out-of-band approval. Otherwise the denial is `undisclosed`.
+
+- **`undisclosed`.** The server describes the remedy in the result's `content` or the error's `message`. It MUST NOT use `unavailable`, because the remedy exists.
+- **`-32021`.** The Missing Required Client Capability error, as Out-of-Band Approval requires, in the form the Tasks extension specifies, naming `io.modelcontextprotocol/tasks` under `data.requiredCapabilities.extensions`. It reports a missing capability rather than an authorization denial, so it does not use `-31403` and carries no envelope.
+
+`resources/read` and `prompts/get` do not support tasks. On those methods, a remedy at a URL uses [retry](#remediation-at-a-url) when the request declared `elicitation.url`, and every other case is a JSON-RPC error with `remediation: "undisclosed"`.
 
 ### Remediation at a URL
 
