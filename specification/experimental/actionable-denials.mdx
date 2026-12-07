@@ -125,7 +125,7 @@ To preserve backward compatibility with clients that do not implement this exten
 
 This use case covers denials where the client's credential is valid and does not need to change. Remediation establishes server-side state, such as an approval or a selection of resources, through an interaction that takes place outside the request.
 
-This extension defines two such interactions. In the first, the user opens a URL at the client and completes the remedy there. In the second, someone else decides, such as a reviewer, a policy engine or a ticketing system, and the decision can outlive the response. A task tells the client when the remedy is complete, and a retry does not, so what the request declared decides how the server carries each remedy.
+This extension defines two such interactions. In the first, the user opens a URL at the client and completes the remedy there. In the second, someone else decides, such as a reviewer, a policy engine or a ticketing system, and the decision can outlive the response. A task tells the client when the remedy is complete, and a retry does not, so what capabilities the request declared decides how the server carries each remedy.
 
 **A remedy at a URL.** If the request declared only `elicitation.url`, the server answers with a multi round-trip request, which the client retries after the user acts. If the request also declared Tasks, the server can instead hold the call in a task until the remedy is complete.
 
