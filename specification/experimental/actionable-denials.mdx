@@ -74,7 +74,7 @@ The envelope attaches to whichever result or JSON-RPC error the server uses to e
 
 | #   | Case                                                                                         | Response on `tools/call`                                                                                                                                  | Response on `resources/read` and `prompts/get`                            | `remediation`                  | Envelope                                                      |
 | :-- | :------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------ | :----------------------------- | :------------------------------------------------------------ |
-| 1   | The user must complete an interaction at a URL, and the client declared `elicitation.url`    | `InputRequiredResult`                                                                                                                                     | `InputRequiredResult`                                                     | `available`                    | With a `url` hint                                             |
+| 1   | The user must complete an interaction at a URL, and the client declared `elicitation.url`    | `InputRequiredResult`                                                                                                                                     | `InputRequiredResult`                                                     | `available`                    | With no hints                                                 |
 | 2   | Remediation is proceeding in the background, and the client has declared Tasks support       | While the task is non-terminal and not yet being carried out: the `CreateTaskResult`, each `tasks/get` result and each `notifications/tasks` notification | Not available, see below                                                  | `available`                    | With a `task` hint                                            |
 | 3   | A new credential is needed and the server does not carry the remedy in a transport challenge | `CallToolResult` with `isError: true`                                                                                                                     | JSON-RPC error                                                            | `available`                    | With an `authorization_remediation` hint                      |
 | 4   | The denial is final, or a remedy may exist that the server does not offer                    | `CallToolResult` with `isError: true`                                                                                                                     | JSON-RPC error                                                            | `unavailable` or `undisclosed` | With no hints                                                 |
@@ -125,7 +125,7 @@ To preserve backward compatibility with clients that do not implement this exten
 
 This use case covers denials where the client's credential is valid and does not need to change. Remediation establishes server-side state, such as an approval or a selection of resources, through an interaction that takes place outside the request.
 
-This extension defines two such interactions. The server indicates which one applies with a `remediationHints` entry of type `url` or `task`. In the first, the interaction is with the user at the client, who opens a URL and completes it while the request is in flight. In the second, the interaction is with someone else, such as a reviewer, a policy engine or a ticketing system, and the decision can outlive the response.
+This extension defines two such interactions, and the shape of the response shows which one applies: an `InputRequiredResult` for the first, and a task with a `remediationHints` entry of type `task` for the second. In the first, the interaction is with the user at the client, who opens a URL and completes it while the request is in flight. In the second, the interaction is with someone else, such as a reviewer, a policy engine or a ticketing system, and the decision can outlive the response.
 
 A request carries the client's capabilities, so the server knows which interactions it can offer:
 
@@ -143,9 +143,12 @@ When the denied request did not declare the capability that the remedy needs, th
 
 A representative example is a file picker in a cloud storage service, where the user's OAuth token is unchanged and the server records an approval tied to the user.
 
-The server expresses the denial as an `InputRequiredResult` whose `inputRequests` map carries an `elicitation/create` request in `url` mode. The envelope MUST include a `remediationHints` entry of type `url`. That hint carries no pointer to the elicitation, because the `inputRequests` map is where the client reads the URL.
+The server expresses the denial as a [multi round-trip request](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr): an `InputRequiredResult` whose `inputRequests` carry a [URL-mode elicitation](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation#url-mode-elicitation-requests), with the envelope in its `_meta`. The envelope sets `remediation` to `available` and carries no `remediationHints`, because the elicitation is the remedy. Those two specifications govern the interaction: which elicitation modes the server may request, the user's consent before the client opens the URL, the client's retry with `inputResponses` and `requestState`, and how the server determines on that retry whether the interaction has completed. An `accept` means that the user consented to the interaction, not that it is complete.
 
-Elicitation modes are negotiated, and a server must not request a mode the client does not support, so this interaction is available only when the denied request declared `elicitation.url` in its client capabilities.
+This extension adds two rules:
+
+- **Only the remedy.** An `InputRequiredResult` that carries the envelope MUST carry the remedy's URL-mode `elicitation/create` request as its only `inputRequests` entry. A server that also needs other input requests it in a separate `InputRequiredResult` without the envelope.
+- **Until it is complete.** While the remedy is incomplete, every `InputRequiredResult` that the server returns for the request, including one that answers a retry, carries the envelope. The result that ends the request carries the envelope only if it is itself a denial.
 
 Example denial:
 
@@ -170,15 +173,14 @@ Example denial:
       "io.modelcontextprotocol/actionable-denials": {
         "reason": "insufficient_authorization",
         "remediation": "available",
-        "authorizationContextId": "authzctx_7c5d1d79",
-        "remediationHints": [{ "type": "url" }]
+        "authorizationContextId": "authzctx_7c5d1d79"
       }
     }
   }
 }
 ```
 
-After the user completes the approval, the client retries the original request. It returns the elicitation outcome in `inputResponses` and passes `requestState` back unchanged as described in [Multi Round-Trip Requests](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr). It also echoes the `authorizationContextId` as described in "Retry Echo via `_meta`":
+When the client retries the original request, it returns the elicitation outcome in `inputResponses` and passes `requestState` back unchanged as described in [Multi Round-Trip Requests](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr). It also echoes the `authorizationContextId` as described in "Retry Echo via `_meta`":
 
 ```json
 {
@@ -496,7 +498,7 @@ On `resources/read` and `prompts/get`, a terminal denial is a JSON-RPC error:
 
 ### URL Safe Handling and Phishing Mitigation
 
-The MCP elicitation specification's [safe URL handling](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation#safe-url-handling) and [phishing](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation#phishing) requirements apply to any URL carried in a denial whose envelope has a `remediationHints` entry of type `url`.
+The MCP elicitation specification's [safe URL handling](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation#safe-url-handling) and [phishing](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation#phishing) requirements apply to the URL of any URL-mode elicitation in a response that carries the envelope.
 
 ### Correlation Handle Is Not Authorization Material
 
