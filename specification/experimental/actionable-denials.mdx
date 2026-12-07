@@ -125,14 +125,15 @@ To preserve backward compatibility with clients that do not implement this exten
 
 This use case covers denials where the client's credential is valid and does not need to change. Remediation establishes server-side state, such as an approval or a selection of resources, through an interaction that takes place outside the request.
 
-This extension defines two such interactions, and the shape of the response shows which one applies: an `InputRequiredResult` for the first, and a task with a `remediationHints` entry of type `task` for the second. In the first, the interaction is with the user at the client, who opens a URL and completes it while the request is in flight. In the second, the interaction is with someone else, such as a reviewer, a policy engine or a ticketing system, and the decision can outlive the response.
+This extension defines two such interactions. In the first, the interaction is with the user at the client, who opens a URL and completes it. In the second, the interaction is with someone else, such as a reviewer, a policy engine or a ticketing system, and the decision can outlive the response. The shape of the response shows how the server handles the denial: an `InputRequiredResult` is a remedy at a URL that the client completes by retrying, and a task with a `remediationHints` entry of type `task` holds the call while either interaction runs.
 
 A request carries the client's capabilities, so the server knows which interactions it can offer:
 
-| Remedy                         | Capability the request must declare | Methods                                                           |
-| :----------------------------- | :---------------------------------- | :---------------------------------------------------------------- |
-| Completed by the user at a URL | `elicitation.url`                   | `tools/call`, `resources/read`, `prompts/get`                     |
-| Decided out of band            | `io.modelcontextprotocol/tasks`     | `tools/call` only, because the other methods do not support tasks |
+| Remedy                                         | Capability the request must declare                   | Methods                                                           |
+| :--------------------------------------------- | :---------------------------------------------------- | :---------------------------------------------------------------- |
+| Completed by the user at a URL, then a retry   | `elicitation.url`                                     | `tools/call`, `resources/read`, `prompts/get`                     |
+| Completed by the user at a URL, in a held call | `elicitation.url` and `io.modelcontextprotocol/tasks` | `tools/call` only, because the other methods do not support tasks |
+| Decided out of band                            | `io.modelcontextprotocol/tasks`                       | `tools/call` only, because the other methods do not support tasks |
 
 When the denied request did not declare the capability that the remedy needs, the server has no interaction to offer it:
 
@@ -201,13 +202,69 @@ When the client retries the original request, it returns the elicitation outcome
 }
 ```
 
+### Remediation at a URL in a Task
+
+A multi round-trip request cannot tell the client when the interaction at the URL is complete. An `accept` means only that the user consented, and the client learns the outcome by retrying. For a `tools/call` that declared both `elicitation.url` and `io.modelcontextprotocol/tasks`, a server MAY instead hold the call in a task while the user completes the remedy. The task's status then tells the client when the remedy is complete, the client does not retry, and the tool runs at most once.
+
+This suits a remedy whose completion the server itself observes, such as an OAuth flow in which the MCP server is the OAuth client of a third-party service, or a payment that the payment provider confirms to the server. A remedy that gives the client a new credential cannot be held, because the client must present that credential on a new request; it follows Use Case 2.
+
+A server that holds the call handles the task as [Out-of-Band Approval](./out-of-band-approval.mdx) specifies, with the user's completed interaction in place of the approval backend's decision, and with these rules:
+
+- **Creating the task.** The server returns a `CreateTaskResult` whose envelope sets `remediation` to `available` and carries a `remediationHints` entry of type `task`. Like every `CreateTaskResult`, it carries no `inputRequests`. The task starts `input_required`, and a client that receives it SHOULD read the task with `tasks/get` without waiting for `pollIntervalMs`.
+- **The remedy.** The server requests the remedy as a URL-mode `elicitation/create` request in the task's `inputRequests`, and the client answers it with `tasks/update`, as [Task Input](./out-of-band-approval.mdx#task-input) in Out-of-Band Approval specifies. The server never requests the remedy with an `InputRequiredResult` on the `tools/call`.
+- **Consent is not completion.** When the client answers with `accept`, the task returns to `working` and keeps the envelope. The server MUST NOT treat the remedy as complete until it has confirmed completion itself, for example from the third-party authorization server's redirect to the server or from the payment provider. A callback that reports completion follows Callback authenticity in Out-of-Band Approval's Security Considerations. While an accepted interaction is incomplete, the server can request it again under a new key.
+- **The same user.** The server MUST establish that the user who completes the interaction is the principal in the task's originating authorization context (see [Call Binding](./out-of-band-approval.mdx#call-binding) in Out-of-Band Approval), as the [phishing](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation#phishing) requirements of URL-mode elicitation require.
+- **Completion.** Once the remedy is confirmed, the server re-evaluates the bound call against current policy and carries it out at most once, as [Completion](./out-of-band-approval.mdx#completion-re-evaluate-then-execute) in Out-of-Band Approval specifies, with the confirmed remedy in place of the backend's grant. Checks that concern an approval request or its identifier do not apply. The envelope ends at the execution claim.
+- **Ending without running.** The task completes as a terminal denial with the disposition `denied-not-executed`, and never as `failed`, when the client answers the remedy with `decline` or `cancel`, when the pending deadline passes before the remedy is confirmed, or when re-evaluation denies the call. While the remedy is outstanding, the pending deadline is the finite deadline that the server sets (see [Deadlines and Retention](./out-of-band-approval.mdx#deadlines-and-retention) in Out-of-Band Approval).
+- **The rest of Out-of-Band Approval.** Lifecycle and Task Status, Cancellation, Deadlines and Retention, Client Requirements and Task access control apply unchanged. A completed task carries a disposition, and `approved-executed` means that the remedy was completed and the tool ran. Submission and Recovery does not apply, because no approval backend is involved.
+- **Input capabilities.** Input capabilities in Task Input applies, including the behaviors that await confirmation by the core and Tasks maintainers. So that reporting the remedy on a poll is valid under either outcome, a client that declared `elicitation.url` on the creating call SHOULD declare it on its `tasks/get`, `tasks/update` and `subscriptions/listen` requests for the task.
+- **Without Tasks.** A `tools/call` that declared `elicitation.url` but not Tasks receives the multi round-trip form in Remediation at a URL, never `-32021`, because that form remains available to it.
+
+A `tasks/get` result for a held call that is waiting on the user:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 31,
+  "result": {
+    "resultType": "complete",
+    "taskId": "task_8c2e41",
+    "status": "input_required",
+    "statusMessage": "Waiting for you to connect your Acme Drive account.",
+    "createdAt": "2026-04-20T10:30:00Z",
+    "lastUpdatedAt": "2026-04-20T10:30:00Z",
+    "ttlMs": 86400000,
+    "pollIntervalMs": 5000,
+    "inputRequests": {
+      "drive_connect": {
+        "method": "elicitation/create",
+        "params": {
+          "mode": "url",
+          "url": "https://mcp.example.com/connect/acme-drive",
+          "message": "Connect your Acme Drive account so that this server can list the folder."
+        }
+      }
+    },
+    "_meta": {
+      "io.modelcontextprotocol/actionable-denials": {
+        "reason": "insufficient_authorization",
+        "remediation": "available",
+        "remediationHints": [{ "type": "task" }]
+      }
+    }
+  }
+}
+```
+
+After the client answers `drive_connect` with `accept`, the task is `working` with the same envelope until the server confirms that the connection is complete. It then claims the call, removes the envelope and runs the tool.
+
 ### Out-of-Band Approval
 
 Support for out-of-band approval is OPTIONAL. A server that uses this interaction to resolve a denied `tools/call` MUST follow [Out-of-Band Approval](./out-of-band-approval.mdx). When the request declares Tasks support, the server signals this interaction with the `task` remediation hint if the task is still pending when the server sends the `CreateTaskResult`.
 
 The decision is reached outside the request and can outlive the response. A server that denies a request on authorization grounds and can remedy it only through such a decision MUST NOT carry out the request while the decision is pending. When it uses this interaction and the request declared Tasks support, it returns a task that holds the request instead. The result is a `CreateTaskResult`, and while the task is non-terminal and the server has not begun carrying out the request, its envelope MUST include a `remediationHints` entry of type `task`. The Tasks extension requires that a server never return a task to a client that has not declared it, so this interaction is available only when the denied request declared `io.modelcontextprotocol/tasks` in its client capabilities.
 
-Unlike remediation at a URL, after which the client retries the request, here the server holds the original call: the client does not retry it, has nothing to echo, and follows the task by its `taskId`.
+Unlike remediation at a URL by multi round-trip request, after which the client retries the request, here the server holds the original call: the client does not retry it, has nothing to echo, and follows the task by its `taskId`.
 
 ```json
 {
