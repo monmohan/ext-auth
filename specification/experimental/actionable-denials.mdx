@@ -159,7 +159,7 @@ The server expresses the denial as a [multi round-trip request](https://modelcon
 
 This extension adds two rules:
 
-- **Only the remedy.** An `InputRequiredResult` that carries the envelope MUST carry the remedy's URL-mode `elicitation/create` request as its only `inputRequests` entry. A server that also needs other input requests it in a separate `InputRequiredResult` without the envelope.
+- **Only the remedy.** An `InputRequiredResult` that carries the envelope MUST NOT carry any `inputRequests` entry other than the remedy's URL-mode `elicitation/create` request. It can omit `inputRequests` and carry only `requestState`, for example to ask the client to retry while an interaction that the user accepted is incomplete. A server that also needs other input requests it in a separate `InputRequiredResult` without the envelope.
 - **Until it is complete.** While the remedy is incomplete, every `InputRequiredResult` that the server returns for the request, including one that answers a retry, carries the envelope. The result that ends the request carries the envelope only if it is itself a denial.
 
 Example denial:
