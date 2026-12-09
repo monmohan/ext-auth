@@ -150,11 +150,11 @@ A new credential (Use Case 2) is always returned, because the client must presen
 
 For a remedy at a URL:
 
-| What the request declared                             | Response                                                                                                                                   |
-| :---------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------- |
-| `elicitation.url` and Tasks, on `tools/call`          | [Held](#remediation-at-a-url-in-a-held-call) or [returned](#remediation-at-a-url). A server that supports held calls SHOULD hold the call. |
-| `elicitation.url`, without Tasks or on another method | [Returned](#remediation-at-a-url)                                                                                                          |
-| No `elicitation.url`                                  | `-32021` naming `elicitation.url`                                                                                                          |
+| What the request declared                             | Response                                                                                                                                            |
+| :---------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `elicitation.url` and Tasks, on `tools/call`          | [Held](#remediation-at-a-url-in-a-held-call) or [returned](#returned-remediation-at-a-url). A server that supports held calls SHOULD hold the call. |
+| `elicitation.url`, without Tasks or on another method | [Returned](#returned-remediation-at-a-url)                                                                                                          |
+| No `elicitation.url`                                  | `-32021` naming `elicitation.url`                                                                                                                   |
 
 For an approval:
 
@@ -175,7 +175,9 @@ For an approval:
 - A `CreateTaskResult` whose envelope has a `task` hint is a held call. The client follows [Client Requirements](./held-calls.mdx#client-requirements) in Held Calls: it keeps the `taskId`, never repeats the call, answers outstanding input with `tasks/update`, and reads the outcome from `tasks/get` or a task notification, even when the first response is already terminal.
 - A `-32021` error names the capability that the remedy needs. A client that supports it can reissue the request with it declared.
 
-### Remediation at a URL
+### Returned Remediation at a URL
+
+This section covers a remedy at a URL that the server returns. When the `tools/call` also declared Tasks, a server that supports held calls SHOULD hold the call instead, as [Remediation at a URL in a Held Call](#remediation-at-a-url-in-a-held-call) describes, so that the client learns when the remedy is complete without retrying.
 
 A representative example is a file picker in a cloud storage service, where the user's OAuth token is unchanged and the server records the user's choice.
 
