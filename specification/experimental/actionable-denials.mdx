@@ -10,7 +10,7 @@ This extension defines an authorization denial envelope for the Model Context Pr
 
 The envelope is a single object with the same shape on every transport, carried in a `_meta` field of the response that expresses the denial. It tells the client whether there is a way forward, and when there is, it carries remediation hints describing what the client should do. New hint types can be defined by later versions of this extension without changing the envelope. Where an HTTP `WWW-Authenticate` challenge already describes the remediation in full, that challenge can be the entire denial, and a server that answers with a challenge alone sends no envelope.
 
-Sometimes the client's credential does not allow the operation, and the fix is to obtain a new one using OAuth scopes or [Rich Authorization Requests (RFC 9396)](https://datatracker.ietf.org/doc/html/rfc9396). Sometimes the credential is valid but a person has to approve the action first, and the fix is for the server to record that approval. This extension covers both, including approvals that outlive the response.
+Sometimes the client's credential does not allow the operation, and the fix is to obtain a new one using OAuth scopes or [Rich Authorization Requests (RFC 9396)](https://datatracker.ietf.org/doc/html/rfc9396). Sometimes the credential is valid but something has to happen at the server first: the user connects an account or completes a payment, or someone else approves the action. This extension covers both. For the second, the server can hold the call until the remedy is complete, even when that outlives the response.
 
 This extension is fully backward compatible. A client that does not recognize the `_meta` key ignores it, so existing OAuth clients and libraries do not need to change.
 
@@ -74,13 +74,13 @@ The envelope attaches to whichever result or JSON-RPC error the server uses to e
 
 | #   | Case                                                                                         | Response on `tools/call`                                                                                                                                  | Response on `resources/read` and `prompts/get`                            | `remediation`                  | Envelope                                                      |
 | :-- | :------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------ | :----------------------------- | :------------------------------------------------------------ |
-| 1   | The user must complete an interaction at a URL, and the client declared `elicitation.url`    | `InputRequiredResult`                                                                                                                                     | `InputRequiredResult`                                                     | `available`                    | With no hints                                                 |
-| 2   | Remediation is proceeding in the background, and the client has declared Tasks support       | While the task is non-terminal and not yet being carried out: the `CreateTaskResult`, each `tasks/get` result and each `notifications/tasks` notification | Not available, see below                                                  | `available`                    | With a `task` hint                                            |
+| 1   | The user must complete an interaction at a URL, and the server returns the denial            | `InputRequiredResult`                                                                                                                                     | `InputRequiredResult`                                                     | `available`                    | With no hints                                                 |
+| 2   | The server holds the call in a task until the remedy is complete                             | While the task is non-terminal and not yet being carried out: the `CreateTaskResult`, each `tasks/get` result and each `notifications/tasks` notification | Not available, see below                                                  | `available`                    | With a `task` hint                                            |
 | 3   | A new credential is needed and the server does not carry the remedy in a transport challenge | `CallToolResult` with `isError: true`                                                                                                                     | JSON-RPC error                                                            | `available`                    | With an `authorization_remediation` hint                      |
 | 4   | The denial is final, or a remedy may exist that the server does not offer                    | `CallToolResult` with `isError: true`                                                                                                                     | JSON-RPC error                                                            | `unavailable` or `undisclosed` | With no hints                                                 |
 | 5   | On HTTP, the server carries the remedy in a transport challenge                              | HTTP status line and `WWW-Authenticate`, optionally with a JSON-RPC error                                                                                 | HTTP status line and `WWW-Authenticate`, optionally with a JSON-RPC error | `available`                    | Optional, with or without an `authorization_remediation` hint |
 
-A `tools/call` whose remedy is decided out of band but that did not declare `io.modelcontextprotocol/tasks` is answered as the start of Use Case 1 describes.
+A request that did not declare the capability its remedy needs is answered as [Choosing an Interaction](#choosing-an-interaction) describes.
 
 In case 5, where the server also sends the envelope, the transport challenge is authoritative for the remedy and the envelope adds the classification. Where it sends the challenge alone, the response has no body and therefore no envelope. Every challenge below means `reason: insufficient_authorization` and `remediation: available`, and differs only in which parameter carries the remedy.
 
@@ -92,7 +92,7 @@ In case 5, where the server also sends the envelope, the transport challenge is 
 
 No `WWW-Authenticate` parameter expresses `remediation: unavailable` or `undisclosed`. A bare `403` carrying none of these parameters therefore cannot be classified from the challenge alone. A challenge can express only a token remedy, so a remediation requiring a page visit has no case 5 form even on HTTP.
 
-On `resources/read` and `prompts/get`, a denial that no result can express is a JSON-RPC error, because neither result can report a failure. The task interaction is not available on these methods, because the Tasks extension supports task-augmented execution only for `tools/call`. When the remedy is a decision made out of band, the server sends a JSON-RPC error with `remediation: undisclosed` instead.
+On `resources/read` and `prompts/get`, a denial that no result can express is a JSON-RPC error, because neither result can report a failure. A held call is not available on these methods, because the Tasks extension supports task-augmented execution only for `tools/call`. When the remedy is an approval, the server sends a JSON-RPC error with `remediation: undisclosed` instead.
 
 A JSON-RPC error that expresses an authorization denial MUST use the error code `-31403`.
 
@@ -123,41 +123,63 @@ To preserve backward compatibility with clients that do not implement this exten
 
 ## Use Case 1 — Server-Side State Remediation
 
-This use case covers denials where the client's credential is valid and does not need to change. Remediation establishes server-side state, such as an approval or a selection of resources, through an interaction that takes place outside the request.
+This use case covers denials where the client's credential is valid and does not need to change. Remediation establishes server-side state, such as a connected account, a completed payment or an approval.
 
-This extension defines two such interactions. In the first, the user opens a URL at the client and completes the remedy there. In the second, someone else decides, such as a reviewer, a policy engine or a ticketing system, and the decision can outlive the response. A task tells the client when the remedy is complete, and a retry does not, so what capabilities the request declared decides how the server carries each remedy.
+### Choosing an Interaction
 
-**A remedy at a URL.** If the request declared only `elicitation.url`, the server answers with a multi round-trip request, which the client retries after the user acts. If the request also declared Tasks, the server can instead hold the call in a task until the remedy is complete.
+**Who completes the remedy.** Use Case 1 has two kinds of remedy:
 
-| What the `tools/call` declared | How the server carries the remedy                                                                      |
-| :----------------------------- | :----------------------------------------------------------------------------------------------------- |
-| `elicitation.url` and Tasks    | [Held call](#remediation-at-a-url-in-a-task) or [retry](#remediation-at-a-url), at the server's choice |
-| `elicitation.url` only         | [Retry](#remediation-at-a-url)                                                                         |
-| No `elicitation.url`           | `undisclosed`                                                                                          |
+- **Remedy at a URL.** The user who made the request completes an interaction at a URL, such as connecting an account, paying, choosing files or confirming with a passkey. The completed interaction is the remedy.
+- **Approval.** Someone other than the requester decides, such as a reviewer, a policy engine or a ticketing system. The requester can supply input to that decision but never makes it.
 
-**A decision by someone else.** The decision can outlive any response, so it needs a task.
+A server MUST NOT offer a remedy at a URL in place of a decision that policy requires from someone other than the requester. When only someone else can resolve the denial, the remedy is an approval.
 
-| What the `tools/call` declared | How the server carries the remedy   |
-| :----------------------------- | :---------------------------------- |
-| Tasks                          | [Held call](#out-of-band-approval)¹ |
-| No Tasks                       | `-32021`²                           |
+**Returned or held.** The server answers the denial in one of two ways:
 
-¹ The denial is `undisclosed` if the approval needs input that the client cannot provide (see Input capabilities in [Out-of-Band Approval](./out-of-band-approval.mdx#task-input)).
+- **Returned.** The response ends the request. The client completes the remedy and retries, and the server evaluates the retry afresh.
+- **Held.** The server returns a task that holds the call. Once the remedy is complete, the server evaluates authorization afresh and carries out the call at most once. Otherwise the task ends as a terminal denial. The client does not retry; it follows the task. A server holds a call only if it will carry out that call once the remedy is complete.
 
-² Only when the server resolves the call through out-of-band approval. Otherwise the denial is `undisclosed`.
+| Remedy          | Returned                                          | Held                 |
+| :-------------- | :------------------------------------------------ | :------------------- |
+| Remedy at a URL | Yes                                               | Yes, on `tools/call` |
+| Approval        | No, because the decision can outlive any response | Yes, on `tools/call` |
 
+A new credential (Use Case 2) is always returned, because the client must present it on a new request.
+
+**What the request declared.** A held call requires `io.modelcontextprotocol/tasks`, which only `tools/call` supports. A remedy at a URL requires `elicitation.url`.
+
+For a remedy at a URL:
+
+| What the request declared                             | Response                                                                                                                                   |
+| :---------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------- |
+| `elicitation.url` and Tasks, on `tools/call`          | [Held](#remediation-at-a-url-in-a-held-call) or [returned](#remediation-at-a-url). A server that supports held calls SHOULD hold the call. |
+| `elicitation.url`, without Tasks or on another method | [Returned](#remediation-at-a-url)                                                                                                          |
+| No `elicitation.url`                                  | `-32021` naming `elicitation.url`                                                                                                          |
+
+For an approval:
+
+| What the request declared         | Response                                         |
+| :-------------------------------- | :----------------------------------------------- |
+| Tasks, on `tools/call`            | [Held](#approval)                                |
+| No Tasks, on `tools/call`         | `-32021` naming `io.modelcontextprotocol/tasks`  |
+| `resources/read` or `prompts/get` | JSON-RPC error with `remediation: "undisclosed"` |
+
+[Handling a Tool Call](./held-calls.mdx#handling-a-tool-call) in Held Calls lists the cases in which a server that would hold a call answers with `undisclosed` instead, such as input that the client cannot provide or a limit on task creation.
+
+- **`-32021`.** The [Missing Required Client Capability](https://modelcontextprotocol.io/specification/2026-07-28/schema#missingrequiredclientcapabilityerror) error, which core requires when processing a request needs a capability that the client did not declare. Its `data.requiredCapabilities` names the capability that the remedy needs: `{ "elicitation": { "url": {} } }`, or `{ "extensions": { "io.modelcontextprotocol/tasks": {} } }` in the form the Tasks extension specifies. It reports a missing capability rather than an authorization denial, so it does not use `-31403` and carries no envelope.
 - **`undisclosed`.** The server describes the remedy in the result's `content` or the error's `message`. It MUST NOT use `unavailable`, because the remedy exists.
-- **`-32021`.** The Missing Required Client Capability error, as Out-of-Band Approval requires, in the form the Tasks extension specifies, naming `io.modelcontextprotocol/tasks` under `data.requiredCapabilities.extensions`. It reports a missing capability rather than an authorization denial, so it does not use `-31403` and carries no envelope.
 
-`resources/read` and `prompts/get` do not support tasks. On those methods, a remedy at a URL uses [retry](#remediation-at-a-url) when the request declared `elicitation.url`, and every other case is a JSON-RPC error with `remediation: "undisclosed"`.
+**What the client does.** The client does not need to know which kind of remedy applies, because the response tells it what to do:
+
+- An `InputRequiredResult` that carries the envelope is a [multi round-trip request](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr), and the client handles it as core specifies. On its retry, it also echoes the `authorizationContextId`, as "Retry Echo via `_meta`" describes.
+- A `CreateTaskResult` whose envelope has a `task` hint is a held call. The client follows [Client Requirements](./held-calls.mdx#client-requirements) in Held Calls: it keeps the `taskId`, never repeats the call, answers outstanding input with `tasks/update`, and reads the outcome from `tasks/get` or a task notification, even when the first response is already terminal.
+- A `-32021` error names the capability that the remedy needs. A client that supports it can reissue the request with it declared.
 
 ### Remediation at a URL
 
-A representative example is a file picker in a cloud storage service, where the user's OAuth token is unchanged and the server records an approval tied to the user.
+A representative example is a file picker in a cloud storage service, where the user's OAuth token is unchanged and the server records the user's choice.
 
-The server expresses the denial as a [multi round-trip request](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr): an `InputRequiredResult` whose `inputRequests` carry a [URL-mode elicitation](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation#url-mode-elicitation-requests), with the envelope in its `_meta`. The envelope sets `remediation` to `available` and carries no `remediationHints`, because the elicitation is the remedy. Those two specifications govern the interaction: which elicitation modes the server may request, the user's consent before the client opens the URL, the client's retry with `inputResponses` and `requestState`, and how the server determines on that retry whether the interaction has completed. An `accept` means that the user consented to the interaction, not that it is complete.
-
-This extension adds two rules:
+The server returns the denial as a [multi round-trip request](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr): an `InputRequiredResult` whose `inputRequests` carry a [URL-mode elicitation](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation#url-mode-elicitation-requests), with the envelope in its `_meta`. The envelope sets `remediation` to `available` and carries no `remediationHints`, because the elicitation is the remedy. Those two specifications govern the interaction, including the client's retry. This extension adds two rules:
 
 - **Only the remedy.** An `InputRequiredResult` that carries the envelope MUST NOT carry any `inputRequests` entry other than the remedy's URL-mode `elicitation/create` request. It can omit `inputRequests` and carry only `requestState`, for example to ask the client to retry while an interaction that the user accepted is incomplete. A server that also needs other input requests it in a separate `InputRequiredResult` without the envelope.
 - **Until it is complete.** While the remedy is incomplete, every `InputRequiredResult` that the server returns for the request, including one that answers a retry, carries the envelope. The result that ends the request carries the envelope only if it is itself a denial.
@@ -192,46 +214,21 @@ Example denial:
 }
 ```
 
-When the client retries the original request, it returns the elicitation outcome in `inputResponses` and passes `requestState` back unchanged as described in [Multi Round-Trip Requests](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr). It also echoes the `authorizationContextId` as described in "Retry Echo via `_meta`":
+### Held Calls
 
-```json
-{
-  "jsonrpc": "2.0",
-  "id": 18,
-  "method": "tools/call",
-  "params": {
-    "name": "files.list_folder",
-    "arguments": { "folderId": "fld_12345" },
-    "inputResponses": {
-      "folder_approval": { "action": "accept" }
-    },
-    "requestState": "eyJhcHByb3ZhbCI6ImZsZF8xMjM0NSJ9",
-    "_meta": {
-      "io.modelcontextprotocol/authorization-context-id": "authzctx_7c5d1d79"
-    }
-  }
-}
-```
+Support for held calls is OPTIONAL. A server that holds a denied `tools/call` MUST follow [Held Calls](./held-calls.mdx). The Tasks extension requires that a server never return a task to a client that has not declared it, so a server can hold a call only when the request declared `io.modelcontextprotocol/tasks`.
 
-### Remediation at a URL in a Task
+A server that holds a request MUST NOT carry it out while the remedy is incomplete. It returns a `CreateTaskResult`, and while the task is non-terminal and the server has not begun carrying out the request, the envelope MUST include a `remediationHints` entry of type `task`. During that period, the server MUST repeat the envelope on every `tasks/get` result and `notifications/tasks` notification. In a `notifications/tasks` notification, the envelope is in `params._meta`. Once the server begins carrying out the request, it MUST NOT include the envelope on any later `CreateTaskResult`, `tasks/get` result or `notifications/tasks` notification, even while the task is still `working`, because the presence of the envelope means the operation has not been performed.
 
-A multi round-trip request cannot tell the client when the interaction at the URL is complete. An `accept` means only that the user consented, and the client learns the outcome by retrying. For a `tools/call` that declared both `elicitation.url` and `io.modelcontextprotocol/tasks`, a server MAY instead hold the call in a task while the user completes the remedy. The task's status then tells the client when the remedy is complete, the client does not retry, and the tool runs at most once.
+Unlike a returned denial, a held call is not retried: the client has nothing to echo and follows the task by its `taskId`. When the remedy is complete, the server evaluates authorization afresh and carries out the request only if current policy allows it. The task then reaches `completed` with the outcome in its `result` field. When the remedy is refused or abandoned, or policy refuses the call, the task also reaches `completed`, because a refusal is an outcome of the call rather than a failure of the task, and the `result` field carries the denial.
 
-This suits a remedy whose completion the server itself observes, such as an OAuth flow in which the MCP server is the OAuth client of a third-party service, or a payment that the payment provider confirms to the server. A remedy that gives the client a new credential cannot be held, because the client must present that credential on a new request; it follows Use Case 2.
+This page defines how an authorization denial is expressed while a call is held and once it ends. [Held Calls](./held-calls.mdx) specifies how the server manages the held call, including what it records about the request, how it guarantees that the request runs no more than once, and what the completed task reports.
 
-A server that holds the call handles the task as [Out-of-Band Approval](./out-of-band-approval.mdx) specifies, with the user's completed interaction in place of the approval backend's decision, and with these rules:
+#### Remediation at a URL in a Held Call
 
-- **Creating the task.** The server returns a `CreateTaskResult` whose envelope sets `remediation` to `available` and carries a `remediationHints` entry of type `task`. Like every `CreateTaskResult`, it carries no `inputRequests`. The task starts `input_required`, and a client that receives it SHOULD read the task with `tasks/get` without waiting for `pollIntervalMs`.
-- **The remedy.** The server requests the remedy as a URL-mode `elicitation/create` request in the task's `inputRequests`, and the client answers it with `tasks/update`, as [Task Input](./out-of-band-approval.mdx#task-input) in Out-of-Band Approval specifies. The server never requests the remedy with an `InputRequiredResult` on the `tools/call`.
-- **Consent is not completion.** When the client answers with `accept`, the task returns to `working` and keeps the envelope. The server MUST NOT treat the remedy as complete until it has confirmed completion itself, for example from the third-party authorization server's redirect to the server or from the payment provider. A callback that reports completion follows Callback authenticity in Out-of-Band Approval's Security Considerations. While an accepted interaction is incomplete, the server can request it again under a new key.
-- **The same user.** The server MUST establish that the user who completes the interaction is the principal in the task's originating authorization context (see [Call Binding](./out-of-band-approval.mdx#call-binding) in Out-of-Band Approval), as the [phishing](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation#phishing) requirements of URL-mode elicitation require.
-- **Completion.** Once the remedy is confirmed, the server re-evaluates the bound call against current policy and carries it out at most once, as [Completion](./out-of-band-approval.mdx#completion-re-evaluate-then-execute) in Out-of-Band Approval specifies, with the confirmed remedy in place of the backend's grant. Checks that concern an approval request or its identifier do not apply. The envelope ends at the execution claim.
-- **Ending without running.** The task completes as a terminal denial with the disposition `denied-not-executed`, and never as `failed`, when the client answers the remedy with `decline` or `cancel`, when the pending deadline passes before the remedy is confirmed, or when re-evaluation denies the call. While the remedy is outstanding, the pending deadline is the finite deadline that the server sets (see [Deadlines and Retention](./out-of-band-approval.mdx#deadlines-and-retention) in Out-of-Band Approval).
-- **The rest of Out-of-Band Approval.** Lifecycle and Task Status, Cancellation, Deadlines and Retention, Client Requirements and Task access control apply unchanged. A completed task carries a disposition, and `approved-executed` means that the remedy was completed and the tool ran. Submission and Recovery does not apply, because no approval backend is involved.
-- **Input capabilities.** Input capabilities in Task Input applies, including the behaviors that await confirmation by the core and Tasks maintainers. So that reporting the remedy on a poll is valid under either outcome, a client that declared `elicitation.url` on the creating call SHOULD declare it on its `tasks/get`, `tasks/update` and `subscriptions/listen` requests for the task.
-- **Without Tasks.** A `tools/call` that declared `elicitation.url` but not Tasks receives the multi round-trip form in Remediation at a URL, never `-32021`, because that form remains available to it.
+A multi round-trip request cannot tell the client when the interaction at the URL is complete, because an `accept` means only that the user consented. A held call can. The task stays pending until the server confirms that the remedy is complete, and then the call runs. This suits a remedy whose completion the server itself observes, such as an OAuth flow in which the MCP server is the OAuth client of a third-party service, or a payment that the payment provider confirms to the server.
 
-A `tasks/get` result for a held call that is waiting on the user:
+The task starts `input_required`, with the remedy as a URL-mode `elicitation/create` request in its `inputRequests`. [Remediation at a URL](./held-calls.mdx#remediation-at-a-url) in Held Calls gives the rules. A `tasks/get` result for a held call that is waiting on the user:
 
 ```json
 {
@@ -269,13 +266,9 @@ A `tasks/get` result for a held call that is waiting on the user:
 
 After the client answers `drive_connect` with `accept`, the task is `working` with the same envelope until the server confirms that the connection is complete. It then claims the call, removes the envelope and runs the tool.
 
-### Out-of-Band Approval
+#### Approval
 
-Support for out-of-band approval is OPTIONAL. A server that uses this interaction to resolve a denied `tools/call` MUST follow [Out-of-Band Approval](./out-of-band-approval.mdx). When the request declares Tasks support, the server signals this interaction with the `task` remediation hint if the task is still pending when the server sends the `CreateTaskResult`.
-
-The decision is reached outside the request and can outlive the response. A server that denies a request on authorization grounds and can remedy it only through such a decision MUST NOT carry out the request while the decision is pending. When it uses this interaction and the request declared Tasks support, it returns a task that holds the request instead. The result is a `CreateTaskResult`, and while the task is non-terminal and the server has not begun carrying out the request, its envelope MUST include a `remediationHints` entry of type `task`. The Tasks extension requires that a server never return a task to a client that has not declared it, so this interaction is available only when the denied request declared `io.modelcontextprotocol/tasks` in its client capabilities.
-
-Unlike remediation at a URL by multi round-trip request, after which the client retries the request, here the server holds the original call: the client does not retry it, has nothing to echo, and follows the task by its `taskId`.
+The decision is made outside the request, by someone other than the requester, and can outlive the response. The server routes the request to its approval backend, as [Held Calls](./held-calls.mdx) specifies. The approval can first need input from the requester, which the task collects. That input informs the decision but never makes it.
 
 ```json
 {
@@ -301,9 +294,7 @@ Unlike remediation at a URL by multi round-trip request, after which the client 
 }
 ```
 
-While the task is non-terminal and the server has not begun carrying out the request, it MUST repeat the envelope on every `tasks/get` result and `notifications/tasks` notification. Once the server begins carrying out the request, it MUST NOT include the envelope on any later `CreateTaskResult`, `tasks/get` result or `notifications/tasks` notification, even while the task is still `working`, because the presence of the envelope means the operation has not been performed. A `tasks/get` result for the pending task carries the same envelope and `task` hint as the `CreateTaskResult` above. In a `notifications/tasks` notification, the envelope is in `params._meta`.
-
-When the decision allows the request, the server evaluates authorization afresh. It carries out the request only if current policy allows it, as Out-of-Band Approval specifies, and the task then reaches `completed` with the outcome in its `result` field. When the decision refuses it, the task also reaches `completed`, because a refusal is an outcome of the call rather than a failure of the task, and the `result` field carries the denial.
+A `tasks/get` result for the pending task carries the same envelope and `task` hint. If the approval is refused, `tasks/get` returns:
 
 ```json
 {
@@ -336,14 +327,6 @@ When the decision allows the request, the server evaluates authorization afresh.
   }
 }
 ```
-
-This page defines how an authorization denial is expressed while a decision is pending and once it has been made. How the server manages the pending decision, including what it records about the request, how it guarantees that the request runs no more than once, and what the completed task reports, is specified in [Out-of-Band Approval](./out-of-band-approval.mdx).
-
-A client that uses this interaction follows [Client Requirements](./out-of-band-approval.mdx#client-requirements) in Out-of-Band Approval. In brief, it:
-
-- Keeps the `taskId`, because repeating the call starts a new operation rather than finding the task.
-- Answers outstanding input with `tasks/update`.
-- Reads the outcome from `tasks/get` or a task notification, even when the first response is already terminal, because that response never carries the result.
 
 ## Use Case 2 — New Credential Issuance with Broader Authorization
 
@@ -538,7 +521,7 @@ When no remediation exists, a terminal denial carries no hints and sets `remedia
 }
 ```
 
-A server that will not reveal the remedy, or cannot offer it to this client, sends the same result with `remediation` set to `undisclosed`. When the server cannot offer the remedy, the result's `content` can say "Ask the workspace owner to add you to this workspace." The `authorizationContextId` is still useful on both, because a caller who asks why the request failed needs something to quote. The start of Use Case 1 describes the one exception, for a `tools/call` that did not declare Tasks support.
+A server that will not reveal the remedy, or cannot offer it to this client, sends the same result with `remediation` set to `undisclosed`. When the server cannot offer the remedy, the result's `content` can say "Ask the workspace owner to add you to this workspace." The `authorizationContextId` is still useful on both, because a caller who asks why the request failed needs something to quote. When the request did not declare a capability that the remedy needs, the server returns `-32021` instead, as [Choosing an Interaction](#choosing-an-interaction) describes.
 
 On `resources/read` and `prompts/get`, a terminal denial is a JSON-RPC error:
 
