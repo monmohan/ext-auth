@@ -178,7 +178,7 @@ Example denial:
 }
 ```
 
-After the user completes the approval, the client retries the original request. It returns the elicitation outcome in `inputResponses` and passes `requestState` back unchanged as described in [Multi Round-Trip Requests](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr). It also echoes the `authorizationContextId` as described in "Retry Echo via `_meta`":
+Once the user consents to open the URL, the client returns `{"action": "accept"}` in `inputResponses` and passes `requestState` back unchanged, as described in [Multi Round-Trip Requests](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr). An `accept` indicates consent to the out-of-band interaction, not its completion; the client is not informed when the user finishes at the URL. The client also echoes the `authorizationContextId` as described in "Retry Echo via `_meta`":
 
 ```json
 {
@@ -199,11 +199,15 @@ After the user completes the approval, the client retries the original request. 
 }
 ```
 
+The client may retry immediately or when the user indicates they are done. If the approval is not yet recorded, the server either waits for it or returns another `InputRequiredResult`.
+
 ### Out-of-Band Approval
 
 Support for out-of-band approval is OPTIONAL. A server that uses this interaction to resolve a denied `tools/call` MUST follow [Out-of-Band Approval](./out-of-band-approval.mdx). When the request declares Tasks support, the server signals this interaction with the `task` remediation hint if the task is still pending when the server sends the `CreateTaskResult`.
 
-The decision is reached outside the request and can outlive the response. A server that denies a request on authorization grounds and can remedy it only through such a decision MUST NOT carry out the request while the decision is pending. When it uses this interaction and the request declared Tasks support, it returns a task that holds the request instead. The result is a `CreateTaskResult`, and while the task is non-terminal and the server has not begun carrying out the request, its envelope MUST include a `remediationHints` entry of type `task`. The Tasks extension requires that a server never return a task to a client that has not declared it, so this interaction is available only when the denied request declared `io.modelcontextprotocol/tasks` in its client capabilities.
+The decision is reached outside the request and can outlive the response. A server that denies a request on authorization grounds and can remedy it only through such a decision MUST NOT carry out the request while the decision is pending. When it uses this interaction and the request declared Tasks support, it returns a task that holds the request instead. The result is a `CreateTaskResult`, and while the task is non-terminal and the server has not begun carrying out the request, its envelope MUST include a `remediationHints` entry of type `task`.
+
+The Tasks extension requires that a server never return a task to a client that has not declared it, so this interaction is available only when the denied request declared `io.modelcontextprotocol/tasks` in its client capabilities.
 
 Unlike remediation at a URL, after which the client retries the request, here the server holds the original call: the client does not retry it, has nothing to echo, and follows the task by its `taskId`.
 
@@ -233,7 +237,7 @@ Unlike remediation at a URL, after which the client retries the request, here th
 
 While the task is non-terminal and the server has not begun carrying out the request, it MUST repeat the envelope on every `tasks/get` result and `notifications/tasks` notification. Once the server begins carrying out the request, it MUST NOT include the envelope on any later `CreateTaskResult`, `tasks/get` result or `notifications/tasks` notification, even while the task is still `working`, because the presence of the envelope means the operation has not been performed. A `tasks/get` result for the pending task carries the same envelope and `task` hint as the `CreateTaskResult` above. In a `notifications/tasks` notification, the envelope is in `params._meta`.
 
-When the decision allows the request, the server evaluates authorization afresh. It carries out the request only if current policy allows it, as Out-of-Band Approval specifies, and the task then reaches `completed` with the outcome in its `result` field. When the decision refuses it, the task also reaches `completed`, because a refusal is an outcome of the call rather than a failure of the task, and the `result` field carries the denial.
+When the decision allows the request, the server evaluates authorization afresh. It carries out the request only if current policy allows it, as Out-of-Band Approval specifies, and the task then reaches `completed` with the outcome in its `result` field. If the eventual result is a terminal denial, the task also reaches `completed`, because a refusal is an outcome of the call rather than a failure of the task, and the `result` field carries the denial.
 
 ```json
 {
