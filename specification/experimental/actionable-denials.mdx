@@ -6,7 +6,7 @@
 
 ### Purpose and Scope
 
-This extension defines an authorization denial envelope for the Model Context Protocol. When an MCP server refuses a request on authorization grounds today, the client has no reliable way to tell what kind of failure it is or what to do next. The HTTP `WWW-Authenticate` challenge asks only for a new token and cannot say that the server needs an approval or that no remedy exists. The stdio transport has no challenge at all.
+This extension defines an authorization denial envelope for the Model Context Protocol. When an MCP server refuses a request on authorization grounds today, the client has no reliable way to tell what kind of failure it is or what to do next. The HTTP `WWW-Authenticate` challenge may ask for a new credential, but cannot say that the server needs an approval or that no remedy exists. The stdio transport has no challenge at all.
 
 The envelope is a single object with the same shape on every transport, carried in a `_meta` field of the response that expresses the denial. It tells the client whether there is a way forward, and when there is, it carries remediation hints describing what the client should do. New hint types can be defined by later versions of this extension without changing the envelope. Where an HTTP `WWW-Authenticate` challenge already describes the remediation in full, that challenge can be the entire denial, and a server that answers with a challenge alone sends no envelope.
 
@@ -24,7 +24,7 @@ This extension is OPTIONAL for MCP implementations. When supported:
 
 ### Standards Compliance
 
-This extension is based on the following established specifications:
+This extension is based in part on the following established specifications:
 
 - The OAuth 2.0 Authorization Framework: Bearer Token Usage ([RFC 6750](https://datatracker.ietf.org/doc/html/rfc6750))
 - OAuth 2.0 Rich Authorization Requests ([RFC 9396](https://datatracker.ietf.org/doc/html/rfc9396))
@@ -34,7 +34,7 @@ This extension is based on the following established specifications:
 
 This extension is identified as: `io.modelcontextprotocol/actionable-denials`. Clients and servers advertise the extension in the `extensions` field of their [capabilities](https://modelcontextprotocol.io/extensions/overview#negotiation) with an empty object, because it has no settings.
 
-## Authorization Denial Envelope
+## Actionable Denial Envelope
 
 When an MCP server expresses an authorization denial as a result, it SHOULD include an authorization denial envelope in the `_meta` field of the result. When it expresses the denial as a JSON-RPC error, it SHOULD include the envelope in a `_meta` object inside the error's `data` member. In both locations, the envelope uses the key `io.modelcontextprotocol/actionable-denials`. The envelope is a single object. Its shape does not vary with the transport, nor with the response that carries it.
 
@@ -141,7 +141,7 @@ When the denied request did not declare the capability that the remedy needs, th
 
 ### Remediation at a URL
 
-A representative example is a file picker in a cloud storage service, where the user's OAuth token is unchanged and the server records an approval tied to the user.
+A representative example is a file picker in a cloud storage service, where the user's OAuth token is unchanged and server-side state records an approval for the user to access a specific file, after the user interacts with the file picker UI in a web browser.
 
 The server expresses the denial as an `InputRequiredResult` whose `inputRequests` map carries an `elicitation/create` request in `url` mode. The envelope MUST include a `remediationHints` entry of type `url`. That hint carries no pointer to the elicitation, because the `inputRequests` map is where the client reads the URL.
 
