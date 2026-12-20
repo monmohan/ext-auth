@@ -74,7 +74,7 @@ The envelope attaches to whichever result or JSON-RPC error the server uses to e
 
 | #   | Case                                                                                         | Response on `tools/call`                                                                                                                                  | Response on `resources/read` and `prompts/get`                            | `remediation`                  | Envelope                                                      |
 | :-- | :------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------ | :----------------------------- | :------------------------------------------------------------ |
-| 1   | The user must complete an interaction at a URL, and the server returns the denial            | `InputRequiredResult`                                                                                                                                     | `InputRequiredResult`                                                     | `available`                    | With no hints                                                 |
+| 1   | The user must complete an interaction at a URL, and the server returns the denial            | `InputRequiredResult`                                                                                                                                     | `InputRequiredResult`                                                     | `available`                    | With a `url` hint                                             |
 | 2   | The server defers the call to a task until the remedy is complete                            | While the task is non-terminal and not yet being carried out: the `CreateTaskResult`, each `tasks/get` result and each `notifications/tasks` notification | Not available, see below                                                  | `available`                    | With a `task` hint                                            |
 | 3   | A new credential is needed and the server does not carry the remedy in a transport challenge | `CallToolResult` with `isError: true`                                                                                                                     | JSON-RPC error                                                            | `available`                    | With an `authorization_remediation` hint                      |
 | 4   | The denial is final, or a remedy may exist that the server does not offer                    | `CallToolResult` with `isError: true`                                                                                                                     | JSON-RPC error                                                            | `unavailable` or `undisclosed` | With no hints                                                 |
@@ -150,11 +150,11 @@ A new credential (Use Case 2) is always returned, because the client must presen
 
 For a remedy at a URL:
 
-| What the request declared                             | Response                                                                                                                                                         |
-| :---------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `elicitation.url` and Tasks, on `tools/call`          | [Deferred](#remediation-at-a-url-in-a-deferred-call) or [returned](#returned-remediation-at-a-url). A server that supports deferred calls SHOULD defer the call. |
-| `elicitation.url`, without Tasks or on another method | [Returned](#returned-remediation-at-a-url)                                                                                                                       |
-| No `elicitation.url`                                  | `-32021` naming `elicitation.url`                                                                                                                                |
+| What the request declared                             | Response                                                                                                                                                      |
+| :---------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `elicitation.url` and Tasks, on `tools/call`          | [Deferred](#remediation-at-a-url-in-a-deferred-call) or [returned](#returned-remediation-at-a-url). A server that supports deferred calls MAY defer the call. |
+| `elicitation.url`, without Tasks or on another method | [Returned](#returned-remediation-at-a-url)                                                                                                                    |
+| No `elicitation.url`                                  | `-32021` naming `elicitation.url`                                                                                                                             |
 
 For an approval:
 
@@ -171,17 +171,17 @@ For an approval:
 
 **What the client does.** The client does not need to know which kind of remedy applies, because the response tells it what to do:
 
-- An `InputRequiredResult` that carries the envelope is a [multi round-trip request](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr), and the client handles it as core specifies. On its retry, it also echoes the `authorizationContextId`, as "Retry Echo via `_meta`" describes.
+- An `InputRequiredResult` whose envelope has a `url` hint is a [multi round-trip request](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr), and the client handles it as core specifies. On its retry, it also echoes the `authorizationContextId`, as "Retry Echo via `_meta`" describes.
 - A `CreateTaskResult` whose envelope has a `task` hint is a deferred call. The client follows [Client Requirements](./deferred-calls.mdx#client-requirements) in Deferred Calls: it keeps the `taskId`, never repeats the call, answers outstanding input with `tasks/update`, and reads the outcome from `tasks/get` or a task notification, even when the first response is already terminal.
 - A `-32021` error names the capability that the remedy needs. A client that supports it can reissue the request with it declared.
 
 ### Returned Remediation at a URL
 
-This section covers a remedy at a URL that the server returns. When the `tools/call` also declared Tasks, a server that supports deferred calls SHOULD defer the call instead, as [Remediation at a URL in a Deferred Call](#remediation-at-a-url-in-a-deferred-call) describes, so that the client learns when the remedy is complete without retrying.
+This section covers a remedy at a URL that the server returns. When the `tools/call` also declared Tasks, a server that supports deferred calls MAY defer the call instead, as [Remediation at a URL in a Deferred Call](#remediation-at-a-url-in-a-deferred-call) describes, so that the client learns when the remedy is complete without retrying.
 
 A representative example is a file picker in a cloud storage service, where the user's OAuth token is unchanged and server-side state records that the user can access a specific file, after the user interacts with the file picker UI in a web browser.
 
-The server returns the denial as a [multi round-trip request](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr): an `InputRequiredResult` whose `inputRequests` carry a [URL-mode elicitation](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation#url-mode-elicitation-requests), with the envelope in its `_meta`. The envelope sets `remediation` to `available` and carries no `remediationHints`, because the elicitation is the remedy. Those two specifications govern the interaction, including the client's retry. This extension adds two rules:
+The server returns the denial as a [multi round-trip request](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr): an `InputRequiredResult` whose `inputRequests` carry a [URL-mode elicitation](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation#url-mode-elicitation-requests), with the envelope in its `_meta`. The envelope sets `remediation` to `available` and MUST include a `remediationHints` entry of type `url`, which tells the client that this elicitation request is _specifically_ the remedy for the authorization denial. Those two specifications govern the interaction, including the client's retry. This extension adds two rules:
 
 - **Only the remedy.** An `InputRequiredResult` that carries the envelope MUST NOT carry any `inputRequests` entry other than the remedy's URL-mode `elicitation/create` request. It can omit `inputRequests` and carry only `requestState`, for example to ask the client to retry while an interaction that the user accepted is incomplete. A server that also needs other input requests it in a separate `InputRequiredResult` without the envelope.
 - **Until it is complete.** While the remedy is incomplete, every `InputRequiredResult` that the server returns for the request, including one that answers a retry, carries the envelope. The result that ends the request carries the envelope only if it is itself a denial.
@@ -209,7 +209,8 @@ Example denial:
       "io.modelcontextprotocol/actionable-denials": {
         "reason": "insufficient_authorization",
         "remediation": "available",
-        "authorizationContextId": "authzctx_7c5d1d79"
+        "authorizationContextId": "authzctx_7c5d1d79",
+        "remediationHints": [{ "type": "url" }]
       }
     }
   }
@@ -266,7 +267,7 @@ The task starts `input_required`, with the remedy as a URL-mode `elicitation/cre
 }
 ```
 
-After the client answers `drive_connect` with `accept`, the task is `working` with the same envelope until the server confirms that the connection is complete. It then claims the call, removes the envelope and runs the tool.
+After the client answers `drive_connect` with `accept`, the task is `working` with the same envelope until the server confirms that the connection is complete.
 
 #### Approval
 
