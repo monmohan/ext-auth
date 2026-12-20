@@ -343,7 +343,7 @@ For an approval, answering input is not granting approval. An approval can colle
 
 ## Remediation at a URL
 
-A deferred call can wait on a remedy that the requester completes at a URL, such as connecting an account at a third-party service in which the MCP server is the OAuth client, or a payment that the payment provider confirms to the server. The server defers the call only when the creating `tools/call` declared both `elicitation.url` and `io.modelcontextprotocol/tasks`. Actionable Denials' [Choosing an Interaction](./actionable-denials.mdx#choosing-an-interaction) says how a server answers a call that did not.
+A deferred call can wait on a remedy that the requester completes at a URL, such as a payment that the payment provider confirms to the server. The server defers the call only when the creating `tools/call` declared both `elicitation.url` and `io.modelcontextprotocol/tasks`. Actionable Denials' [Choosing an Interaction](./actionable-denials.mdx#choosing-an-interaction) says how a server answers a call that did not.
 
 - **Only the requester's own action.** A remedy at a URL is something the requester does, never a decision that policy requires from someone else. Such a decision is an approval.
 - **Creating the task.** The task starts `input_required`. Like every `CreateTaskResult`, the creating response carries no `inputRequests`, so a client that receives an `input_required` task SHOULD read it with `tasks/get` without waiting for `pollIntervalMs`.

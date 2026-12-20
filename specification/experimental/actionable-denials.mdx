@@ -177,7 +177,7 @@ For an approval:
 
 ### Returned Remediation at a URL
 
-This section covers a remedy at a URL that the server returns. When the `tools/call` also declared Tasks, a server that supports deferred calls MAY defer the call instead, as [Remediation at a URL in a Deferred Call](#remediation-at-a-url-in-a-deferred-call) describes, so that the client learns when the remedy is complete without retrying.
+This section covers a remedy at a URL that the server returns. When the `tools/call` also declared Tasks, a server that supports deferred calls MAY defer the call instead, as [Remediation at a URL in a Deferred Call](#remediation-at-a-url-in-a-deferred-call) describes.
 
 A representative example is a file picker in a cloud storage service, where the user's OAuth token is unchanged and server-side state records that the user can access a specific file, after the user interacts with the file picker UI in a web browser.
 
@@ -229,7 +229,7 @@ This page defines how an authorization denial is expressed while a call is defer
 
 #### Remediation at a URL in a Deferred Call
 
-A multi round-trip request cannot tell the client when the interaction at the URL is complete, because an `accept` means only that the user consented. A deferred call can. The task stays pending until the server confirms that the remedy is complete, and then the call runs. This suits a remedy whose completion the server itself observes, such as an OAuth flow in which the MCP server is the OAuth client of a third-party service, or a payment that the payment provider confirms to the server.
+A returned denial is enough for a remedy that is complete when the user finishes at the URL and stays in effect for later calls. For example, the user connects an account or chooses files. If the retry comes too early or fails, the client can repeat the call. A deferred call is better for a remedy that the server confirms only later or that does not stay in effect, such as a payment.
 
 The task starts `input_required`, with the remedy as a URL-mode `elicitation/create` request in its `inputRequests`. [Remediation at a URL](./deferred-calls.mdx#remediation-at-a-url) in Deferred Calls gives the rules. A `tasks/get` result for a deferred call that is waiting on the user:
 
@@ -241,18 +241,18 @@ The task starts `input_required`, with the remedy as a URL-mode `elicitation/cre
     "resultType": "complete",
     "taskId": "task_8c2e41",
     "status": "input_required",
-    "statusMessage": "Waiting for you to connect your Acme Drive account.",
+    "statusMessage": "Waiting for your payment.",
     "createdAt": "2026-04-20T10:30:00Z",
     "lastUpdatedAt": "2026-04-20T10:30:00Z",
     "ttlMs": 86400000,
     "pollIntervalMs": 5000,
     "inputRequests": {
-      "drive_connect": {
+      "payment": {
         "method": "elicitation/create",
         "params": {
           "mode": "url",
-          "url": "https://mcp.example.com/connect/acme-drive",
-          "message": "Connect your Acme Drive account so that this server can list the folder."
+          "url": "https://mcp.example.com/pay",
+          "message": "Pay for this report so that the server can create it."
         }
       }
     },
@@ -267,7 +267,7 @@ The task starts `input_required`, with the remedy as a URL-mode `elicitation/cre
 }
 ```
 
-After the client answers `drive_connect` with `accept`, the task is `working` with the same envelope until the server confirms that the connection is complete.
+After the client answers `payment` with `accept`, the task is `working` with the same envelope until the payment provider confirms the payment to the server.
 
 #### Approval
 
