@@ -6,7 +6,7 @@
 
 ### Purpose and Scope
 
-This extension defines an authorization denial envelope for the Model Context Protocol. When an MCP server refuses a request on authorization grounds today, the client has no reliable way to tell what kind of failure it is or what to do next. The HTTP `WWW-Authenticate` challenge asks only for a new token and cannot say that the server needs an approval or that no remedy exists. The stdio transport has no challenge at all.
+This extension defines an authorization denial envelope for the Model Context Protocol. When an MCP server refuses a request on authorization grounds today, the client has no reliable way to tell what kind of failure it is or what to do next. The HTTP `WWW-Authenticate` challenge may ask for a new credential, but cannot say that the server needs an approval or that no remedy exists. The stdio transport has no challenge at all.
 
 The envelope is a single object with the same shape on every transport, carried in a `_meta` field of the response that expresses the denial. It tells the client whether there is a way forward, and when there is, it carries remediation hints describing what the client should do. New hint types can be defined by later versions of this extension without changing the envelope. Where an HTTP `WWW-Authenticate` challenge already describes the remediation in full, that challenge can be the entire denial, and a server that answers with a challenge alone sends no envelope.
 
@@ -24,7 +24,7 @@ This extension is OPTIONAL for MCP implementations. When supported:
 
 ### Standards Compliance
 
-This extension is based on the following established specifications:
+This extension is based in part on the following established specifications:
 
 - The OAuth 2.0 Authorization Framework: Bearer Token Usage ([RFC 6750](https://datatracker.ietf.org/doc/html/rfc6750))
 - OAuth 2.0 Rich Authorization Requests ([RFC 9396](https://datatracker.ietf.org/doc/html/rfc9396))
@@ -34,7 +34,7 @@ This extension is based on the following established specifications:
 
 This extension is identified as: `io.modelcontextprotocol/actionable-denials`. Clients and servers advertise the extension in the `extensions` field of their [capabilities](https://modelcontextprotocol.io/extensions/overview#negotiation) with an empty object, because it has no settings.
 
-## Authorization Denial Envelope
+## Actionable Denial Envelope
 
 When an MCP server expresses an authorization denial as a result, it SHOULD include an authorization denial envelope in the `_meta` field of the result. When it expresses the denial as a JSON-RPC error, it SHOULD include the envelope in a `_meta` object inside the error's `data` member. In both locations, the envelope uses the key `io.modelcontextprotocol/actionable-denials`. The envelope is a single object. Its shape does not vary with the transport, nor with the response that carries it.
 
@@ -179,7 +179,7 @@ For an approval:
 
 This section covers a remedy at a URL that the server returns. When the `tools/call` also declared Tasks, a server that supports deferred calls SHOULD defer the call instead, as [Remediation at a URL in a Deferred Call](#remediation-at-a-url-in-a-deferred-call) describes, so that the client learns when the remedy is complete without retrying.
 
-A representative example is a file picker in a cloud storage service, where the user's OAuth token is unchanged and the server records the user's choice.
+A representative example is a file picker in a cloud storage service, where the user's OAuth token is unchanged and server-side state records that the user can access a specific file, after the user interacts with the file picker UI in a web browser.
 
 The server returns the denial as a [multi round-trip request](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/mrtr): an `InputRequiredResult` whose `inputRequests` carry a [URL-mode elicitation](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation#url-mode-elicitation-requests), with the envelope in its `_meta`. The envelope sets `remediation` to `available` and carries no `remediationHints`, because the elicitation is the remedy. Those two specifications govern the interaction, including the client's retry. This extension adds two rules:
 
@@ -222,7 +222,7 @@ Support for deferred calls is OPTIONAL. A server that defers a denied `tools/cal
 
 A server that defers a request MUST NOT carry it out while the remedy is incomplete. It returns a `CreateTaskResult`, and while the task is non-terminal and the server has not begun carrying out the request, the envelope MUST include a `remediationHints` entry of type `task`. During that period, the server MUST repeat the envelope on every `tasks/get` result and `notifications/tasks` notification. In a `notifications/tasks` notification, the envelope is in `params._meta`. Once the server begins carrying out the request, it MUST NOT include the envelope on any later `CreateTaskResult`, `tasks/get` result or `notifications/tasks` notification, even while the task is still `working`, because the presence of the envelope means the operation has not been performed.
 
-Unlike a returned denial, a deferred call is not retried: the client has nothing to echo and follows the task by its `taskId`. When the remedy is complete, the server evaluates authorization afresh and carries out the request only if current policy allows it. The task then reaches `completed` with the outcome in its `result` field. When the remedy is refused or abandoned, or policy refuses the call, the task also reaches `completed`, because a refusal is an outcome of the call rather than a failure of the task, and the `result` field carries the denial.
+Unlike a returned denial, a deferred call is not retried: the client has nothing to echo and follows the task by its `taskId`. When the remedy is complete, the server evaluates authorization afresh and carries out the request only if current policy allows it. The task then reaches `completed` with the outcome in its `result` field. If the eventual result is a terminal denial, the task also reaches `completed`, because a refusal is an outcome of the call rather than a failure of the task, and the `result` field carries the denial.
 
 This page defines how an authorization denial is expressed while a call is deferred and once it ends. [Deferred Calls](./deferred-calls.mdx) specifies how the server manages the deferred call, including what it records about the request, how it guarantees that the request runs no more than once, and what the completed task reports.
 
