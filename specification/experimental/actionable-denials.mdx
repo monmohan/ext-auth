@@ -354,7 +354,28 @@ HTTP/1.1 403 Forbidden
 WWW-Authenticate: Bearer error="insufficient_scope",
     scope="read write",
     resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource"
+Content-Type: application/json
+
+{
+  "jsonrpc": "2.0",
+  "id": 17,
+  "error": {
+    "code": -31403,
+    "message": "Updating files requires the write scope.",
+    "data": {
+      "_meta": {
+        "io.modelcontextprotocol/actionable-denials": {
+          "reason": "insufficient_authorization",
+          "remediation": "available",
+          "authorizationContextId": "authzctx_9e2b41"
+        }
+      }
+    }
+  }
+}
 ```
+
+The body is optional, and Example 2 shows a challenge without a body.
 
 The client performs OAuth reauthorization using the transport challenge, obtains a new access token whose scope includes both `read` and `write`, and retries the original request with the new token in the `Authorization` header:
 
@@ -370,7 +391,10 @@ Content-Type: application/json
   "method": "tools/call",
   "params": {
     "name": "files.update",
-    "arguments": { "fileId": "fl_98765", "content": "..." }
+    "arguments": { "fileId": "fl_98765", "content": "..." },
+    "_meta": {
+      "io.modelcontextprotocol/authorization-context-id": "authzctx_9e2b41"
+    }
   }
 }
 ```
