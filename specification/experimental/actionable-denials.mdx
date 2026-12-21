@@ -8,7 +8,7 @@
 
 This extension defines an authorization denial envelope for the Model Context Protocol. When an MCP server refuses a request on authorization grounds today, the client has no reliable way to tell what kind of failure it is or what to do next. The HTTP `WWW-Authenticate` challenge may ask for a new credential, but cannot say that the server needs an approval or that no remedy exists. The stdio transport has no challenge at all.
 
-The envelope is a single object with the same shape on every transport, carried in a `_meta` field of the response that expresses the denial. It tells the client whether there is a way forward, and when there is, it carries remediation hints describing what the client should do. New hint types can be defined by later versions of this extension without changing the envelope. Where an HTTP `WWW-Authenticate` challenge already describes the remediation in full, that challenge can be the entire denial, and a server that answers with a challenge alone sends no envelope.
+The envelope is a single object with the same shape on every transport, carried in a `_meta` field of the response that expresses the denial. It tells the client whether there is a way forward, and when there is, it carries remediation hints describing what the client can do. New hint types can be defined by later versions of this extension without changing the envelope. Where an HTTP `WWW-Authenticate` challenge already describes the remediation in full, that challenge can be the entire denial.
 
 Sometimes the client's credential does not allow the operation, and the fix is to obtain a new one using OAuth scopes or [Rich Authorization Requests (RFC 9396)](https://datatracker.ietf.org/doc/html/rfc9396). Sometimes the credential is valid but something has to happen at the server first: the user connects an account or completes a payment, or someone else approves the action. This extension covers both. For the second, the server can defer the call until the remedy is complete, even when that outlives the response.
 
@@ -82,15 +82,16 @@ The envelope attaches to whichever result or JSON-RPC error the server uses to e
 
 A request that did not declare the capability its remedy needs is answered as [Choosing an Interaction](#choosing-an-interaction) describes.
 
-In case 5, where the server also sends the envelope, the transport challenge is authoritative for the remedy and the envelope adds the classification. Where it sends the challenge alone, the response has no body and therefore no envelope. Every challenge below means `reason: insufficient_authorization` and `remediation: available`, and differs only in which parameter carries the remedy.
+In case 5, where the server also sends the envelope, the transport challenge is authoritative for the remedy and the envelope adds the classification. Where it sends the challenge alone, the response has no body and therefore no envelope.
 
-| Challenge                                                                                                                                                         | Remedy carried in `WWW-Authenticate`       | What the client does                                                                                             |
-| :---------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------- | :--------------------------------------------------------------------------------------------------------------- |
-| `error="insufficient_scope"` ([RFC 6750](https://datatracker.ietf.org/doc/html/rfc6750))                                                                          | `scope`                                    | Obtains a token for the named scopes and retries                                                                 |
-| `error="insufficient_authorization"` ([draft-ietf-oauth-rar-metadata-remediation](https://datatracker.ietf.org/doc/draft-ietf-oauth-rar-metadata-remediation/))   | `authorization_remediation`, base64url RAR | Decodes it and sends the `authorization_details` to the authorization server, then retries                       |
-| `error="transaction_authorization_required"` ([draft-rosomakho-oauth-txn-challenge-00](https://datatracker.ietf.org/doc/draft-rosomakho-oauth-txn-challenge/00/)) | `transaction_challenge`, a JWS             | Posts the JWS to the authorization server's transaction authorization endpoint and retries with the issued token |
+A challenge whose `error` value says that a valid token does not authorize the request means `reason: insufficient_authorization` and `remediation: available`. Example 1 shows `insufficient_scope` from RFC 6750. The rule also covers such challenges that later OAuth specifications define. For example, two Internet-Drafts define such challenges, and the rule covers both without any change to this extension:
 
-No `WWW-Authenticate` parameter expresses `remediation: unavailable` or `undisclosed`. A bare `403` carrying none of these parameters therefore cannot be classified from the challenge alone. A challenge can express only a token remedy, so a remediation requiring a page visit has no case 5 form even on HTTP.
+- `insufficient_authorization` in [draft-ietf-oauth-rar-metadata-remediation](https://datatracker.ietf.org/doc/draft-ietf-oauth-rar-metadata-remediation/), which Example 2 shows
+- `transaction_authorization_required` in [draft-rosomakho-oauth-txn-challenge](https://datatracker.ietf.org/doc/draft-rosomakho-oauth-txn-challenge/)
+
+Each specification, not this extension, tells the client how to obtain the token.
+
+No `WWW-Authenticate` parameter expresses `remediation: unavailable` or `undisclosed`. A bare `403` without such an `error` value therefore cannot be classified from the challenge alone. A challenge can express only a token remedy, so a remediation requiring a page visit has no case 5 form even on HTTP.
 
 On `resources/read` and `prompts/get`, the envelope attaches to a JSON-RPC error, because neither `ReadResourceResult` nor `GetPromptResult` can report a failure. For a remedy at a URL, the envelope attaches to an `InputRequiredResult`. A deferred call is not available on these methods, because the Tasks extension supports task-augmented execution only for `tools/call`. When the remedy is an approval, the server sends a JSON-RPC error with `remediation: undisclosed` instead.
 
