@@ -111,6 +111,8 @@ Example retry after a denial carrying `authzctx_7c5d1d79`:
   "params": {
     "name": "files.list_folder",
     "arguments": { "folderId": "fld_12345" },
+    "inputResponses": { "folder_approval": { "action": "accept" } },
+    "requestState": "eyJhcHByb3ZhbCI6ImZsZF8xMjM0NSJ9",
     "_meta": {
       "io.modelcontextprotocol/authorization-context-id": "authzctx_7c5d1d79"
     }
@@ -157,7 +159,7 @@ For a remedy at a URL:
 | `elicitation.url`, without Tasks or on another method | [Returned](#returned-remediation-at-a-url)                                                                                                                    |
 | No `elicitation.url`                                  | `-32021` naming `elicitation.url`                                                                                                                             |
 
-For an approval:
+For an approval, when the server supports deferred calls:
 
 | What the request declared         | Response                                         |
 | :-------------------------------- | :----------------------------------------------- |
@@ -165,10 +167,10 @@ For an approval:
 | No Tasks, on `tools/call`         | `-32021` naming `io.modelcontextprotocol/tasks`  |
 | `resources/read` or `prompts/get` | JSON-RPC error with `remediation: "undisclosed"` |
 
-[Handling a Tool Call](./deferred-calls.mdx#handling-a-tool-call) in Deferred Calls lists the cases in which a server that would defer a call answers with `undisclosed` instead, such as input that the client cannot provide or a limit on task creation.
+[Handling a Tool Call](./deferred-calls.mdx#handling-a-tool-call) in Deferred Calls lists the cases in which a server that would defer a call answers with `undisclosed` instead, such as a limit on task creation.
 
 - **`-32021`.** The [Missing Required Client Capability](https://modelcontextprotocol.io/specification/2026-07-28/schema#missingrequiredclientcapabilityerror) error, which core requires when processing a request needs a capability that the client did not declare. Its `data.requiredCapabilities` names the capability that the remedy needs: `{ "elicitation": { "url": {} } }`, or `{ "extensions": { "io.modelcontextprotocol/tasks": {} } }` in the form the Tasks extension specifies. It reports a missing capability rather than an authorization denial, so it does not use `-31403` and carries no envelope.
-- **`undisclosed`.** The server describes the remedy in the result's `content` or the error's `message`. It SHOULD NOT use `unavailable`, because the remedy exists.
+- **`undisclosed`.** The server describes the remedy in the result's `content` or the error's `message`. It MUST NOT use `unavailable`, because the remedy exists.
 
 **What the client does.** The client does not need to know which kind of remedy applies, because the response tells it what to do:
 

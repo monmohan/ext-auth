@@ -204,15 +204,15 @@ Task creation is server-directed (SEP-2663). Creating a task and committing its 
 
 For each `tools/call`, the server authenticates the caller. For a deferrable tool, it also checks the `arguments` for duplicate member names and answers a call that has them as Call Binding specifies. For a deferrable tool whose arguments have none, it captures the call binding and evaluates the call. The server MUST answer by the first row that fits:
 
-| Decision                                                                              | Response                                                                               |
-| ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| allow                                                                                 | the tool runs directly                                                                 |
-| deny, not requestable                                                                 | the normal denied `CallToolResult` with the envelope that Actionable Denials specifies |
-| deny, requestable, Tasks not declared                                                 | as Actionable Denials' Choosing an Interaction gives; no task and no approval request  |
-| deny, requestable, but required input cannot be collected or a creation limit applies | a denied `CallToolResult` with `undisclosed`; no task                                  |
-| deny, requestable                                                                     | a new deferred task and its `CreateTaskResult`                                         |
+| Decision                                                         | Response                                                                              |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| allow                                                            | the tool runs directly                                                                |
+| deny, not requestable                                            | the denial that Actionable Denials specifies                                          |
+| deny, requestable, Tasks or needed elicitation mode not declared | as Actionable Denials' Choosing an Interaction gives; no task and no approval request |
+| deny, requestable, but a creation limit applies                  | a denied `CallToolResult` with `undisclosed`; no task                                 |
+| deny, requestable                                                | a new deferred task and its `CreateTaskResult`                                        |
 
-Input capabilities in Task Input says when required input cannot be collected. Approval-request amplification in Security Considerations defines creation limits.
+Approval-request amplification in Security Considerations defines creation limits.
 
 - **No execution on a requestable denial.** The server MUST NOT execute a tool on a requestable denial alone.
 - **The new task.** A new deferred task holds the call binding and the call's declared capabilities, and, for an approval, a submission key. It starts `input_required` when the remedy is at a URL or the backend needs input before submission, and `working` otherwise. If the backend's input needs are not yet known, for example because the query failed transiently, the task starts `working`. The server learns them on the task, and Input the client cannot provide in Task Input applies once they are known.
@@ -337,8 +337,8 @@ For an approval, answering input is not granting approval. An approval can colle
 - **Awaiting confirmation.** Both behaviors above await the core and Tasks maintainers:
   - Whether new in-task input may follow the creating call's capabilities, a departure from the core rule that a server does not infer capabilities from prior requests.
   - Whether reporting already-outstanding input in a poll or notification counts as issuing it under that poll's or subscription's capabilities.
-- **Input the client cannot provide.** When the call declared Tasks and the backend requires input that the client cannot provide through any request kind the call declared (a call that did not declare Tasks gets `-32021` first, as the table in Handling a Tool Call orders):
-  - **Before the task is created**, the server MUST NOT create a task or submit the approval request. It returns a `CallToolResult` with `isError: true` that says which input is missing, with `remediation: "undisclosed"`, as Actionable Denials requires.
+- **Input the client cannot provide.** When the call declared Tasks and the backend requires input that the client cannot provide through any request kind the call declared:
+  - **Before the task is created**, the server MUST NOT create a task or submit the approval request. It returns `-32021` naming the missing elicitation mode, as Actionable Denials requires.
   - **Once the task exists**, the server MUST NOT set the task to `input_required`. It completes the task as a terminal denial.
 
 ## Remediation at a URL
